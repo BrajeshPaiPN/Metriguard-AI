@@ -681,9 +681,9 @@ def _extract_country(ctxs: list[_Context], result: ExtractionResult) -> None:
 _RE_COMMODITY_GENERIC = re.compile(
     r"\b(?:"
     r"sandwich\s+biscuits?|glucose\s+biscuits?|creme\s+biscuits?|cream\s+biscuits?|"
-    r"wafer\s+biscuits?|filled\s+(?:wafer\s+)?biscuits?|potato\s+chips|potato\s+wafers|"
-    r"instant\s+noodles|rolled\s+oats|roasted\s*&?\s*salted\s+pistachios|"
-    r"pistachios|biscuits?|cookies|namkeen|wafers|noodles"
+    r"wafer\s+biscuits?|filled\s+(?:wafer\s+)?biscuits?|filled\s+cookies?|"
+    r"potato\s+chips|potato\s+wafers|instant\s+noodles|rolled\s+oats|"
+    r"roasted\s*&?\s*salted\s+pistachios|pistachios|biscuits?|cookies?|namkeen|wafers|noodles"
     r")\b",
     re.IGNORECASE,
 )
@@ -969,8 +969,17 @@ def _pair_shifted_date_column(pages: list[PageOcr], result: ExtractionResult) ->
         if len(date_boxes) < 2:
             continue
 
-        # Take the two closest date boxes in the same x-column.
-        d0, d1 = date_boxes[0], date_boxes[1]
+        # Deduplicate overlapping/repeated dates at the same vertical band.
+        dedup_dates = []
+        for item in date_boxes:
+            if dedup_dates and item[1] == dedup_dates[-1][1] and abs(item[0].bbox[1] - dedup_dates[-1][0].bbox[1]) < 40:
+                continue
+            dedup_dates.append(item)
+        if len(dedup_dates) < 2:
+            continue
+
+        # Take the two closest date boxes in the same x-column, ensuring Use By > PKD.
+        d0, d1 = dedup_dates[0], dedup_dates[1]
         if abs(d0[0].bbox[0] - d1[0].bbox[0]) > 80:
             continue
         if d0[1] > d1[1] and labels[0][1] is DF.MANUFACTURE_DATE:

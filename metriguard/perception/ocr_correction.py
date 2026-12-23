@@ -211,6 +211,7 @@ class CorrectedLine:
 
 _RE_MRP_SLIP = re.compile(r"\bM\.?\s?R\.?\s?P\.?\s*[T|]\b")
 _RE_JUCEBY = re.compile(r"\b[JI]U[CS]E\s*BY\b", re.IGNORECASE)
+_RE_IND_OF = re.compile(r"\bind\.?\s*of\b", re.IGNORECASE)
 _RE_PRICE_USP_SLASH = re.compile(r"\b(\d+(?:\.\d{1,2})?)1\((\d+(?:\.\d{1,2})?)\)")
 _RE_DATE_ONE_SLASH_R = re.compile(r"\b(\d{2})/(\d{2})1(\d{2,4})\b")
 _RE_DATE_ONE_SLASH_L = re.compile(r"\b(\d{2})1(\d{2})/(\d{2,4})\b")
@@ -221,6 +222,7 @@ def _repair_inkjet_slips(text: str) -> str:
     """Repair dot-matrix/inkjet slash-as-1 and MRP-rupee slips safely."""
     out = _RE_MRP_SLIP.sub("MRP ₹", text)
     out = _RE_JUCEBY.sub("USE BY", out)
+    out = _RE_IND_OF.sub("incl. of", out)
     out = _RE_PRICE_USP_SLASH.sub(r"\1/(\2)", out)
 
     def _fix_slash(m: re.Match[str]) -> str:

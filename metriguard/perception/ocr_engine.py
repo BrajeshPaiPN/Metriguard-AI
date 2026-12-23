@@ -273,7 +273,7 @@ class LocalHybridOcrEngine:
             rapid_out.boxes = best_boxes
 
         import re
-        re_mrp_any = re.compile(r"\bm\.?\s?r\.?\s?p\.?\b", re.IGNORECASE)
+        re_mrp_any = re.compile(r"\bm\.?\s?r\.?\s?p(?:\.|t\b|\b)", re.IGNORECASE)
         re_date_lbl = re.compile(r"\b(?:mfd|mfg|pkd|use\s*by|best\s*before|juce\s*by|juse\s*by)\b", re.IGNORECASE)
         re_has_date = re.compile(
             r"(?:\b\d{1,2}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{2,4}\b"
@@ -365,20 +365,26 @@ class LocalHybridOcrEngine:
 
         # Recover faint dot-matrix inkjet dates in coding windows to the right
         # of MFD./PKD./USE BY labels when the full-image detector missed one or both dates.
+        from .ocr_correction import correct_line
+
         for lbl in list(refined):
-            if not re_date_lbl.search(lbl.text) or re_has_date.search(lbl.text):
+            if not re_date_lbl.search(lbl.text) or re_has_date.search(correct_line(lbl.text).text):
                 continue
             lx1, ly1, lx2, ly2 = lbl.bbox
             lh = max(16, ly2 - ly1)
             l_cy = (ly1 + ly2) / 2.0
             row_dates = [
                 b for b in refined
-                if re_has_date.search(b.text)
+                if re_has_date.search(correct_line(b.text).text)
                 and b.bbox[0] >= lx2 - 15
                 and abs((b.bbox[1] + b.bbox[3]) / 2.0 - l_cy) <= max(32.0, lh * 1.6)
             ]
-            # Skip only when 2+ dates are already present in the coding band.
-            if sum(len(re_has_date.findall(b.text)) for b in row_dates) >= 2:
+            # Skip if a date already sits in this row (including repaired inkjet dates),
+            # unless it's a single-date coding label like MFD. expecting two dates in one band.
+            if row_dates and (
+                sum(len(re_has_date.findall(correct_line(b.text).text)) for b in row_dates) >= 2
+                or not re.search(r"\b(?:mfd|mfg)\b", lbl.text, re.IGNORECASE)
+            ):
                 continue
             cx1 = min(w - 20, lx2 + 12)
             cx2 = min(w, lx2 + max(340, int(lh * 17)))
@@ -396,8 +402,16 @@ class LocalHybridOcrEngine:
                 txts, scores = [], []
             for txt, sc in zip(txts, scores):
                 txt = (txt or "").strip()
-                if float(sc) >= 0.75 and len(re_has_date.findall(txt)) >= 1:
-                    if row_dates and len(re_has_date.findall(txt)) <= sum(len(re_has_date.findall(b.text)) for b in row_dates):
+                txt_rep = correct_line(txt).text
+                if float(sc) >= 0.75 and len(re_has_date.findall(txt_rep)) >= 1:
+                    if row_dates and len(re_has_date.findall(txt_rep)) <= sum(len(re_has_date.findall(correct_line(b.text).text)) for b in row_dates):
+                        continue
+                    # Do not add a duplicate box if a repaired date with the same text already exists nearby.
+                    if any(
+                        correct_line(b.text).text == txt_rep
+                        and abs((b.bbox[1] + b.bbox[3]) / 2.0 - (cy1 + cy2) / 2.0) <= max(40.0, lh * 1.5)
+                        for b in refined
+                    ):
                         continue
                     poly = [[float(cx1), float(cy1)], [float(cx2), float(cy1)], [float(cx2), float(cy2)], [float(cx1), float(cy2)]]
                     refined.append(
@@ -407,6 +421,60 @@ class LocalHybridOcrEngine:
                             polygon=poly,
                             bbox=(cx1, cy1, cx2, cy2),
                             char_height_px=round(float(lh), 2),
+                            line_index=0,
+                        )
+                    )
+
+        # Recover tight lines squeezed vertically between "MRP" and "all taxes"
+        # (e.g. "incl. of" missed by DBNet when stacked tightly under "MRP ₹").
+        re_all_taxes = re.compile(r"\ball\s*tax", re.IGNORECASE)
+        for tax_box in list(refined):
+            if not re_all_taxes.search(tax_box.text) or re.search(r"incl|ind\.?\s*of", tax_box.text, re.IGNORECASE):
+                continue
+            tx1, ty1, tx2, ty2 = tax_box.bbox
+            mrp_above = [
+                b for b in refined
+                if re_mrp_any.search(b.text)
+                and b.bbox[3] <= ty1 + 4
+                and (ty1 - b.bbox[3]) <= max(80, tax_box.height * 2.5)
+                and abs(b.bbox[0] - tx1) <= max(80, tax_box.width)
+            ]
+            if not mrp_above:
+                continue
+            mb = max(mrp_above, key=lambda b: b.bbox[3])
+            gx1 = max(0, min(mb.bbox[0], tx1) - 2)
+            gx2 = min(w, max(mb.bbox[2], tx2) + 24)
+            gy1 = max(0, mb.bbox[3] - 6)
+            gy2 = min(h, ty1 + 6)
+            if gx2 - gx1 < 30 or gy2 - gy1 < 12:
+                continue
+            # Skip if an existing box already covers >=30% of that vertical gap.
+            if any(
+                b is not mb and b is not tax_box
+                and (min(b.bbox[2], gx2) - max(b.bbox[0], gx1)) >= 0.30 * (gx2 - gx1)
+                and b.bbox[1] >= mb.bbox[3] - 8 and b.bbox[3] <= ty1 + 8
+                for b in refined
+            ):
+                continue
+            gap_crop = image_bgr[gy1:gy2, gx1:gx2]
+            up_gap = cv2.resize(gap_crop, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            try:
+                rec = self._get_rec_only()(up_gap)
+                txts = getattr(rec, "txts", None) or []
+                scores = getattr(rec, "scores", None) or []
+            except Exception:
+                txts, scores = [], []
+            for txt, sc in zip(txts, scores):
+                txt = (txt or "").strip()
+                if txt and float(sc) >= 0.75:
+                    poly = [[float(gx1), float(gy1)], [float(gx2), float(gy1)], [float(gx2), float(gy2)], [float(gx1), float(gy2)]]
+                    refined.append(
+                        OcrBox(
+                            text=txt,
+                            confidence=round(float(sc), 4),
+                            polygon=poly,
+                            bbox=(gx1, gy1, gx2, gy2),
+                            char_height_px=round(float(gy2 - gy1), 2),
                             line_index=0,
                         )
                     )
