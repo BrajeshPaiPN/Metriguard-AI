@@ -31,6 +31,19 @@ def test_health_and_meta_are_public(client):
     meta = client.get("/api/meta").json()
     assert meta["ruleset"]["rule_count"] >= 20
     assert any(e["key"] == "custom" for e in meta["engines"])
+    assert any(e["key"] == "local" for e in meta["engines"])
+    assert meta["default_engine"] == "local"
+    assert not any(e["key"] in ("gemini", "groq") for e in meta["engines"])
+
+
+def test_ml_metrics_endpoint(client):
+    login(client, "inspector", "inspect123")
+    r = client.get("/api/ml/metrics")
+    assert r.status_code == 200
+    data = r.json()
+    assert data["available"] is True
+    assert data["char_ocr"]["val_accuracy"] >= 0.85
+    assert data["field_retriever"]["val_accuracy"] >= 0.90
 
 
 def test_protected_endpoints_require_a_session(client):

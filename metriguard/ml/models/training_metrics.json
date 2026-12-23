@@ -1,0 +1,250 @@
+{
+  "char_ocr": {
+    "model": "CharOCRCNN (PyTorch)",
+    "num_samples": 35750,
+    "num_classes": 80,
+    "parameters": 254192,
+    "val_accuracy": 0.8646,
+    "macro_f1": 0.8642,
+    "weighted_f1": 0.8646,
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 2.3477,
+        "val_acc": 0.6333
+      },
+      {
+        "epoch": 2,
+        "train_loss": 1.2316,
+        "val_acc": 0.7436
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.9697,
+        "val_acc": 0.7674
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.8546,
+        "val_acc": 0.7886
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.7767,
+        "val_acc": 0.8028
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.7254,
+        "val_acc": 0.8259
+      },
+      {
+        "epoch": 7,
+        "train_loss": 0.6729,
+        "val_acc": 0.8193
+      },
+      {
+        "epoch": 8,
+        "train_loss": 0.6231,
+        "val_acc": 0.8301
+      },
+      {
+        "epoch": 9,
+        "train_loss": 0.5806,
+        "val_acc": 0.8531
+      },
+      {
+        "epoch": 10,
+        "train_loss": 0.5428,
+        "val_acc": 0.8531
+      },
+      {
+        "epoch": 11,
+        "train_loss": 0.5108,
+        "val_acc": 0.8492
+      },
+      {
+        "epoch": 12,
+        "train_loss": 0.4867,
+        "val_acc": 0.859
+      },
+      {
+        "epoch": 13,
+        "train_loss": 0.4663,
+        "val_acc": 0.8576
+      },
+      {
+        "epoch": 14,
+        "train_loss": 0.451,
+        "val_acc": 0.8646
+      },
+      {
+        "epoch": 15,
+        "train_loss": 0.4422,
+        "val_acc": 0.8611
+      },
+      {
+        "epoch": 16,
+        "train_loss": 0.4373,
+        "val_acc": 0.8622
+      }
+    ],
+    "top_confusions": [
+      {
+        "true": "l",
+        "pred": "|",
+        "count": 11
+      },
+      {
+        "true": "c",
+        "pred": "C",
+        "count": 10
+      },
+      {
+        "true": "l",
+        "pred": "I",
+        "count": 9
+      },
+      {
+        "true": "O",
+        "pred": "o",
+        "count": 9
+      },
+      {
+        "true": "O",
+        "pred": "0",
+        "count": 9
+      },
+      {
+        "true": "z",
+        "pred": "Z",
+        "count": 8
+      },
+      {
+        "true": "V",
+        "pred": "v",
+        "count": 8
+      },
+      {
+        "true": "S",
+        "pred": "s",
+        "count": 7
+      },
+      {
+        "true": "v",
+        "pred": "V",
+        "count": 7
+      },
+      {
+        "true": "Z",
+        "pred": "z",
+        "count": 7
+      }
+    ]
+  },
+  "field_retriever": {
+    "model": "TF-IDF (char+word) + LogisticRegression",
+    "num_samples": 13443,
+    "num_classes": 16,
+    "val_accuracy": 1.0,
+    "macro_f1": 1.0,
+    "per_class": {
+      "BEST_BEFORE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 36
+      },
+      "BRAND_NAME": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 84
+      },
+      "CONSUMER_CARE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 113
+      },
+      "COUNTRY_OF_ORIGIN": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 60
+      },
+      "GENERIC_NAME": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 63
+      },
+      "IMPORTER_NAME": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 72
+      },
+      "IMPORT_DATE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 72
+      },
+      "MANUFACTURER_ADDRESS": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 57
+      },
+      "MANUFACTURER_NAME": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 42
+      },
+      "MANUFACTURE_DATE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 36
+      },
+      "NET_QUANTITY": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 51
+      },
+      "NONE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 1764
+      },
+      "PACKER_NAME": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 42
+      },
+      "PACKING_DATE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 36
+      },
+      "RETAIL_SALE_PRICE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 53
+      },
+      "UNIT_SALE_PRICE": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 108
+      }
+    }
+  }
+}

@@ -1,15 +1,15 @@
 """OCR engine abstraction.
 
-Default engine: **CustomMlOcrEngine** — a custom-trained MLP character
-recognition model with OpenCV line/glyph segmentation, trained from scratch
-on synthetic multi-font glyph data (``metriguard.ml.train``). It runs fully
-offline with no pretrained third-party weights.
-
-Optional engine: **RapidOCR** (PP-OCR ONNX via onnxruntime). It is *not* a
-hard dependency — install ``requirements-extras.txt`` to enable it. It is far
-more robust on real-world phone photographs of glossy, curved packaging and
-is offered so an inspector can cross-check the custom model, or so the field
-benchmark can compare the two engines side by side.
+Available local and online engines:
+* **LocalHybridOcrEngine** (``"local"``): default web pipeline combining
+  PP-OCRv6 local neural scene-text detection/recognition (ONNX) with our
+  custom-trained PyTorch CNN (``CustomMlOcrEngine``) for character-level
+  verification and fallback. Runs 100% offline.
+* **CustomMlOcrEngine** (``"custom"``): custom-trained PyTorch CNN character
+  recognition with OpenCV line/glyph segmentation, trained from scratch on
+  synthetic multi-font glyph data (``metriguard.ml.train``).
+* **RapidOcrEngine** (``"rapidocr"``): standalone PP-OCRv6 ONNX engine.
+* **Gemini / Groq** (``"gemini"``, ``"groq"``): optional cloud vision APIs.
 
 Every engine returns the same :class:`OcrOutput`, so the rest of the pipeline
 is engine-agnostic.
@@ -29,9 +29,11 @@ logger = logging.getLogger(__name__)
 
 ENGINE_OCR = ENGINE_CUSTOM_ML
 ENGINE_RAPIDOCR = "RapidOCR (PP-OCR / onnxruntime)"
+ENGINE_LOCAL_HYBRID = "Local Hybrid ML (PP-OCRv6 + PyTorch CNN)"
 
 #: Engine keys accepted by :func:`build_engine` and the ``OCR_ENGINE`` setting.
 ENGINE_CHOICES = {
+    "local": ENGINE_LOCAL_HYBRID,
     "custom": ENGINE_CUSTOM_ML,
     "rapidocr": ENGINE_RAPIDOCR,
     "gemini": "Gemini vision",
@@ -186,12 +188,247 @@ def rapidocr_available() -> bool:
     return True
 
 
+class LocalHybridOcrEngine:
+    """Default local ML pipeline: PP-OCRv6 scene-text detector + PyTorch CNN.
+
+    Uses PP-OCRv6 (ONNX) to localize and read text regions on cluttered, curved
+    real-world photographs, and uses our custom-trained PyTorch ``CharOCRCNN``
+    to verify/upgrade low-confidence boxes and provide full offline fallback.
+    """
+
+    name = ENGINE_LOCAL_HYBRID
+
+    def __init__(self) -> None:
+        self._cnn = CustomMlOcrEngine()
+        self._rapid = RapidOcrEngine() if rapidocr_available() else None
+        self._rec_only = None
+
+    def _get_rec_only(self):
+        if self._rec_only is None and self._rapid is not None:
+            from rapidocr import RapidOCR
+
+            self._rec_only = RapidOCR(params={"Global.use_det": False, "Global.use_cls": False})
+        return self._rec_only
+
+    @staticmethod
+    def _rotate_boxes_back(boxes: list[OcrBox], rot_code: int, orig_w: int, orig_h: int) -> list[OcrBox]:
+        """Map boxes from a 90° CW/CCW rotated image back to original image coordinates."""
+        import cv2
+
+        out: list[OcrBox] = []
+        for b in boxes:
+            new_poly = []
+            for px, py in b.polygon:
+                if rot_code == cv2.ROTATE_90_COUNTERCLOCKWISE:
+                    # Rotated 90 CCW: (x_rot, y_rot) -> (orig_w - 1 - y_rot, x_rot)
+                    ox, oy = orig_w - 1 - py, px
+                else:
+                    # Rotated 90 CW: (x_rot, y_rot) -> (y_rot, orig_h - 1 - x_rot)
+                    ox, oy = py, orig_h - 1 - px
+                new_poly.append([float(max(0.0, min(orig_w, ox))), float(max(0.0, min(orig_h, oy)))])
+            out.append(
+                OcrBox(
+                    text=b.text,
+                    confidence=b.confidence,
+                    polygon=new_poly,
+                    bbox=_polygon_to_bbox(new_poly),
+                    char_height_px=b.char_height_px,
+                    line_index=b.line_index,
+                    raw_text=b.raw_text,
+                )
+            )
+        return out
+
+    def run(self, image_bgr: np.ndarray, min_confidence: float = 0.0) -> OcrOutput:
+        import cv2
+        from .ocr_correction import text_plausibility
+
+        if self._rapid is None:
+            return self._cnn.run(image_bgr, min_confidence=min_confidence)
+
+        started = time.perf_counter()
+        rapid_out = self._rapid.run(image_bgr, min_confidence=0.0)
+        if rapid_out.error or not rapid_out.boxes:
+            cnn_out = self._cnn.run(image_bgr, min_confidence=min_confidence)
+            if cnn_out.ok:
+                cnn_out.engine = self.name
+                return cnn_out
+            return rapid_out
+
+        # If the image yielded very few / mostly vertical boxes (e.g. a 90°
+        # rotated front panel), try 90° CW and 90° CCW orientations and keep
+        # whichever yields more plausible text.
+        h, w = image_bgr.shape[:2]
+        if len(rapid_out.boxes) <= 8:
+            best_boxes = rapid_out.boxes
+            best_score = sum(len(b.text.strip()) for b in best_boxes) * text_plausibility([b.text for b in best_boxes])
+            for rot_code in (cv2.ROTATE_90_COUNTERCLOCKWISE, cv2.ROTATE_90_CLOCKWISE):
+                rot_img = cv2.rotate(image_bgr, rot_code)
+                rot_out = self._rapid.run(rot_img, min_confidence=0.0)
+                if rot_out.boxes:
+                    score = sum(len(b.text.strip()) for b in rot_out.boxes) * text_plausibility([b.text for b in rot_out.boxes])
+                    if score > best_score * 1.15:
+                        best_score = score
+                        best_boxes = self._rotate_boxes_back(rot_out.boxes, rot_code, w, h)
+            rapid_out.boxes = best_boxes
+
+        import re
+        re_mrp_any = re.compile(r"\bm\.?\s?r\.?\s?p\.?\b", re.IGNORECASE)
+        re_date_lbl = re.compile(r"\b(?:mfd|mfg|pkd|use\s*by|best\s*before|juce\s*by|juse\s*by)\b", re.IGNORECASE)
+        re_has_date = re.compile(
+            r"(?:\b\d{1,2}\s*[/\-.]\s*\d{1,2}\s*[/\-.]\s*\d{2,4}\b"
+            r"|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*\d{2,4}\b)",
+            re.IGNORECASE,
+        )
+
+        refined: list[OcrBox] = []
+        for box in rapid_out.boxes:
+            # Verify uncertain boxes with our custom PyTorch CNN ONLY when it
+            # improves both confidence and word plausibility (never downgrade to noise).
+            if box.confidence < 0.78:
+                x1, y1, x2, y2 = box.bbox
+                px1, py1 = max(0, x1 - 4), max(0, y1 - 4)
+                px2, py2 = min(w, x2 + 4), min(h, y2 + 4)
+                if px2 - px1 >= 10 and py2 - py1 >= 8:
+                    cnn_text, cnn_conf = self._cnn.recognize_crop(
+                        image_bgr[py1:py2, px1:px2], min_confidence=0.45
+                    )
+                    if (
+                        cnn_text
+                        and cnn_conf >= 0.72
+                        and cnn_conf > box.confidence + 0.05
+                        and sum(c.isalnum() for c in cnn_text) >= 2
+                        and text_plausibility([cnn_text]) >= text_plausibility([box.text])
+                    ):
+                        box = OcrBox(
+                            text=cnn_text,
+                            confidence=round(0.5 * box.confidence + 0.5 * cnn_conf, 4),
+                            polygon=box.polygon,
+                            bbox=box.bbox,
+                            char_height_px=box.char_height_px,
+                            line_index=box.line_index,
+                            raw_text=box.text if box.text != cnn_text else "",
+                        )
+            # PP-OCRv6 often drops or misreads the Indian Rupee symbol '₹' in
+            # MRP lines (sometimes reading '₹10.00' as '710.00'); use our
+            # PyTorch CNN (trained on '₹') to check the MRP region.
+            if re_mrp_any.search(box.text) and "₹" not in box.text and "rs" not in box.text.lower() and "inr" not in box.text.lower():
+                x1, y1, x2, y2 = box.bbox
+                pad = max(12, int(box.char_height_px * 1.5))
+                px1, py1 = max(0, x1 - pad), max(0, y1 - 6)
+                px2 = min(w, max(x2 + pad, x1 + int(box.char_height_px * 6)))
+                py2 = min(h, y2 + 6)
+                if px2 - px1 >= 12 and py2 - py1 >= 8:
+                    if self._cnn.has_rupee_symbol(image_bgr[py1:py2, px1:px2], min_prob=0.60):
+                        # If PP-OCRv6 read leading '₹' glued to price as '7' (e.g. "MRP 710.00"),
+                        # replace that misread '7' with '₹'; otherwise insert '₹' after MRP.
+                        re_mrp_7 = re.compile(r"(\bm\.?\s?r\.?\s?p\.?[:\s]*)7(\d{2}\.\d{2}\b)", re.IGNORECASE)
+                        if re_mrp_7.search(box.text):
+                            new_txt = re_mrp_7.sub(r"\1₹\2", box.text.strip(), count=1)
+                        else:
+                            new_txt = re_mrp_any.sub(lambda m: f"{m.group(0)} ₹", box.text.strip(), count=1)
+                        box = OcrBox(
+                            text=new_txt,
+                            confidence=box.confidence,
+                            polygon=box.polygon,
+                            bbox=box.bbox,
+                            char_height_px=box.char_height_px,
+                            line_index=box.line_index,
+                            raw_text=box.text,
+                        )
+            # Recover truncated "CONSUMER" box when glare clipped "CARE OFFICE, ITC LIMITED".
+            if re.match(r"^\s*consumer(?:\s*care)?\s*$", box.text, re.IGNORECASE):
+                x1, y1, x2, y2 = box.bbox
+                lh = max(14, y2 - y1)
+                sx2 = min(w, x1 + max(280, int(lh * 15)))
+                if sx2 - x1 >= 60:
+                    strip = image_bgr[max(0, y1 - 4):min(h, y2 + 4), x1:sx2]
+                    try:
+                        rec = self._get_rec_only()(cv2.resize(strip, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC))
+                        txts = getattr(rec, "txts", None) or []
+                        scores = getattr(rec, "scores", None) or []
+                        if txts and len(txts[0].strip()) > len(box.text.strip()) + 4 and float(scores[0]) >= 0.75:
+                            full_t = txts[0].strip()
+                            box = OcrBox(
+                                text=full_t,
+                                confidence=round(float(scores[0]), 4),
+                                polygon=[[float(x1), float(y1)], [float(sx2), float(y1)], [float(sx2), float(y2)], [float(x1), float(y2)]],
+                                bbox=(x1, y1, sx2, y2),
+                                char_height_px=box.char_height_px,
+                                line_index=box.line_index,
+                                raw_text=box.text,
+                            )
+                    except Exception:
+                        pass
+            if box.confidence >= min_confidence:
+                refined.append(box)
+
+        # Recover faint dot-matrix inkjet dates in coding windows to the right
+        # of MFD./PKD./USE BY labels when the full-image detector missed one or both dates.
+        for lbl in list(refined):
+            if not re_date_lbl.search(lbl.text) or re_has_date.search(lbl.text):
+                continue
+            lx1, ly1, lx2, ly2 = lbl.bbox
+            lh = max(16, ly2 - ly1)
+            l_cy = (ly1 + ly2) / 2.0
+            row_dates = [
+                b for b in refined
+                if re_has_date.search(b.text)
+                and b.bbox[0] >= lx2 - 15
+                and abs((b.bbox[1] + b.bbox[3]) / 2.0 - l_cy) <= max(32.0, lh * 1.6)
+            ]
+            # Skip only when 2+ dates are already present in the coding band.
+            if sum(len(re_has_date.findall(b.text)) for b in row_dates) >= 2:
+                continue
+            cx1 = min(w - 20, lx2 + 12)
+            cx2 = min(w, lx2 + max(340, int(lh * 17)))
+            cy1 = max(0, ly1 + 2)
+            cy2 = min(h, ly1 + max(38, int(lh * 1.25)))
+            if cx2 - cx1 < 40 or cy2 - cy1 < 16:
+                continue
+            strip = image_bgr[cy1:cy2, cx1:cx2]
+            up_s = cv2.resize(strip, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            try:
+                rec = self._get_rec_only()(up_s)
+                txts = getattr(rec, "txts", None) or []
+                scores = getattr(rec, "scores", None) or []
+            except Exception:
+                txts, scores = [], []
+            for txt, sc in zip(txts, scores):
+                txt = (txt or "").strip()
+                if float(sc) >= 0.75 and len(re_has_date.findall(txt)) >= 1:
+                    if row_dates and len(re_has_date.findall(txt)) <= sum(len(re_has_date.findall(b.text)) for b in row_dates):
+                        continue
+                    poly = [[float(cx1), float(cy1)], [float(cx2), float(cy1)], [float(cx2), float(cy2)], [float(cx1), float(cy2)]]
+                    refined.append(
+                        OcrBox(
+                            text=txt,
+                            confidence=round(float(sc), 4),
+                            polygon=poly,
+                            bbox=(cx1, cy1, cx2, cy2),
+                            char_height_px=round(float(lh), 2),
+                            line_index=0,
+                        )
+                    )
+
+        refined.sort(key=lambda b: (b.bbox[1], b.bbox[0]))
+        for idx, box in enumerate(refined):
+            box.line_index = idx
+        elapsed = int((time.perf_counter() - started) * 1000)
+        return OcrOutput(boxes=refined, engine=self.name, elapsed_ms=elapsed)
+
+
 def available_engines() -> dict[str, str]:
     """Engine key -> display name, for the engines usable on this host."""
     from ..core.config import get_settings
     from .gemini_engine import gemini_configured, gemini_model, groq_configured
 
-    engines = {}
+    engines = {
+        "local": ENGINE_LOCAL_HYBRID,
+        "custom": ENGINE_CUSTOM_ML,
+    }
+    if rapidocr_available():
+        engines["rapidocr"] = ENGINE_RAPIDOCR
     if gemini_configured():
         label = f"Gemini ({gemini_model()})"
         if groq_configured():
@@ -199,15 +436,14 @@ def available_engines() -> dict[str, str]:
         engines["gemini"] = label
     if groq_configured():
         engines["groq"] = f"Groq ({get_settings().groq_model})"
-    engines["custom"] = ENGINE_CUSTOM_ML
-    if rapidocr_available():
-        engines["rapidocr"] = ENGINE_RAPIDOCR
     return engines
 
 
 def build_engine(name: str = "custom"):
     """Instantiate an OCR engine by key. Unknown keys fall back to custom."""
     key = (name or "custom").strip().lower()
+    if key == "local":
+        return LocalHybridOcrEngine()
     if key in ("gemini", "groq"):
         from .gemini_engine import build_cloud_engine
 
