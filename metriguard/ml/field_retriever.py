@@ -34,7 +34,9 @@ NONE_LABEL = "NONE"
 #: a line as belonging to a specific ``DeclarationField``.
 _PREFIX_STRIPPERS: dict[str, re.Pattern[str]] = {
     DF.GENERIC_NAME.value: re.compile(
-        r"^(?:generic\s*name|product\s*name|commodity|item\s*name)\s*[:\-]?\s*", re.I
+        r"^(?:common(?:\s*(?:or|/)\s*generic)?\s*name|generic\s*name|name\s*of\s*commodity|"
+        r"commodity(?:\s*name)?|product(?:\s*name|\s*description)?|item\s*name|description)"
+        r"\s*[:\-]?\s*", re.I
     ),
     DF.BRAND_NAME.value: re.compile(
         r"^(?:brand\s*name|brand)\s*[:\-]?\s*", re.I
@@ -75,7 +77,8 @@ _PREFIX_STRIPPERS: dict[str, re.Pattern[str]] = {
         re.I,
     ),
     DF.IMPORT_DATE.value: re.compile(
-        r"^(?:date\s*of\s*import|import\s*date|imported\s*on)\s*[:\-]?\s*",
+        r"^(?:date\s*of\s*imp(?:ort|\.)?|imp(?:ort|\.)?\s*date|imported\s*on|"
+        r"month\s*(?:&|and)\s*year\s*of\s*import|doi)\s*[:\-]?\s*",
         re.I,
     ),
     DF.BEST_BEFORE.value: re.compile(

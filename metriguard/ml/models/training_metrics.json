@@ -144,22 +144,26 @@
   },
   "field_retriever": {
     "model": "TF-IDF (char+word) + LogisticRegression",
-    "num_samples": 13443,
+    "raw_samples": 16259,
+    "num_samples": 6339,
+    "train_samples": 5071,
+    "val_samples": 1268,
+    "verbatim_overlap": 0,
     "num_classes": 16,
-    "val_accuracy": 1.0,
-    "macro_f1": 1.0,
+    "val_accuracy": 0.9961,
+    "macro_f1": 0.9966,
     "per_class": {
       "BEST_BEFORE": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 36
+        "support": 21
       },
       "BRAND_NAME": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 84
+        "support": 30
       },
       "CONSUMER_CARE": {
         "precision": 1.0,
@@ -171,79 +175,79 @@
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 60
+        "support": 19
       },
       "GENERIC_NAME": {
         "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0,
-        "support": 63
+        "recall": 0.9733,
+        "f1": 0.9865,
+        "support": 75
       },
       "IMPORTER_NAME": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 72
+        "support": 37
       },
       "IMPORT_DATE": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 72
+        "support": 71
       },
       "MANUFACTURER_ADDRESS": {
         "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0,
-        "support": 57
+        "recall": 0.9828,
+        "f1": 0.9913,
+        "support": 58
       },
       "MANUFACTURER_NAME": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 42
+        "support": 31
       },
       "MANUFACTURE_DATE": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 36
+        "support": 35
       },
       "NET_QUANTITY": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 51
+        "support": 44
       },
       "NONE": {
-        "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0,
-        "support": 1764
+        "precision": 0.9942,
+        "recall": 0.9961,
+        "f1": 0.9952,
+        "support": 515
       },
       "PACKER_NAME": {
-        "precision": 1.0,
+        "precision": 0.963,
         "recall": 1.0,
-        "f1": 1.0,
-        "support": 42
+        "f1": 0.9811,
+        "support": 26
       },
       "PACKING_DATE": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 36
+        "support": 33
       },
       "RETAIL_SALE_PRICE": {
-        "precision": 1.0,
+        "precision": 0.9818,
         "recall": 1.0,
-        "f1": 1.0,
-        "support": 53
+        "f1": 0.9908,
+        "support": 54
       },
       "UNIT_SALE_PRICE": {
         "precision": 1.0,
         "recall": 1.0,
         "f1": 1.0,
-        "support": 108
+        "support": 106
       }
     }
   }

@@ -1,9 +1,7 @@
 """Custom self-made ML OCR engine (CV line/character segmenter + trained PyTorch CNN).
 
-Upgraded from the baseline MLP classifier to a custom Convolutional Neural
-Network (``CharOCRCNN``) trained from scratch on synthetic multi-font &
-augmented glyph patches, with graceful fallback to the legacy MLP checkpoint
-if PyTorch weights are absent.
+Uses a custom Convolutional Neural Network (``CharOCRCNN``) trained from
+scratch on synthetic multi-font & augmented glyph patches.
 """
 
 from __future__ import annotations
@@ -13,15 +11,13 @@ import time
 from pathlib import Path
 
 import cv2
-import joblib
 import numpy as np
 
-from .char_features import CNN_PATCH_SIZE, extract_batch_features, extract_cnn_batch
+from .char_features import CNN_PATCH_SIZE, extract_cnn_batch
 
 logger = logging.getLogger(__name__)
 
 MODEL_PATH = Path(__file__).resolve().parent / "models" / "char_ocr_cnn.pt"
-LEGACY_MLP_PATH = Path(__file__).resolve().parent / "models" / "char_ocr_mlp.joblib"
 ENGINE_CUSTOM_ML = "CustomML-OCR (PyTorch CNN)"
 
 
@@ -313,54 +309,40 @@ class CustomMlOcrEngine:
     def __init__(self, model_path: Path | None = None) -> None:
         self._backend = "cnn"
         self._torch_model = None
-        self._clf = None
         self._patch_size = CNN_PATCH_SIZE
 
         cnn_path = model_path or MODEL_PATH
-        if cnn_path.suffix == ".pt" and cnn_path.exists():
-            try:
-                import torch
-
-                ckpt = torch.load(cnn_path, map_location="cpu", weights_only=False)
-                classes = list(ckpt["classes"])
-                self._patch_size = int(ckpt.get("patch_size", CNN_PATCH_SIZE))
-                model = build_char_cnn(len(classes))
-                model.load_state_dict(ckpt["state_dict"])
-                model.eval()
-                self._torch_model = model
-                self._classes = np.asarray(classes)
-                return
-            except Exception as exc:
-                logger.warning("Could not load PyTorch CNN (%s); trying MLP fallback.", exc)
-
-        mlp_path = (
-            model_path
-            if (model_path is not None and model_path.suffix != ".pt")
-            else LEGACY_MLP_PATH
-        )
-        if not mlp_path.exists():
+        if not cnn_path.exists():
             raise RuntimeError(
-                f"Custom ML OCR model not found at {cnn_path} or {mlp_path}. "
+                f"Custom PyTorch CNN OCR model not found at {cnn_path}. "
                 "Run `python -m metriguard.ml.train` to train it."
             )
-        bundle = joblib.load(mlp_path)
-        self._backend = "mlp"
-        self._clf = bundle["classifier"]
-        self._classes = np.asarray(bundle["classes"])
-
-    def _predict_probs(self, masks: list[np.ndarray]) -> np.ndarray:
-        if self._backend == "cnn" and self._torch_model is not None:
+        try:
             import torch
 
-            patches, geom = extract_cnn_batch(masks, size=self._patch_size)
-            with torch.no_grad():
-                logits = self._torch_model(
-                    torch.from_numpy(patches),
-                    torch.from_numpy(geom),
-                )
-                return torch.softmax(logits, dim=1).cpu().numpy()
-        features = extract_batch_features(masks)
-        return self._clf.predict_proba(features)
+            ckpt = torch.load(cnn_path, map_location="cpu", weights_only=False)
+            classes = list(ckpt["classes"])
+            self._patch_size = int(ckpt.get("patch_size", CNN_PATCH_SIZE))
+            model = build_char_cnn(len(classes))
+            model.load_state_dict(ckpt["state_dict"])
+            model.eval()
+            self._torch_model = model
+            self._classes = np.asarray(classes)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not load PyTorch CNN OCR model at {cnn_path}: {exc}"
+            ) from exc
+
+    def _predict_probs(self, masks: list[np.ndarray]) -> np.ndarray:
+        import torch
+
+        patches, geom = extract_cnn_batch(masks, size=self._patch_size)
+        with torch.no_grad():
+            logits = self._torch_model(
+                torch.from_numpy(patches),
+                torch.from_numpy(geom),
+            )
+            return torch.softmax(logits, dim=1).cpu().numpy()
 
     def recognize_crop(self, crop_bgr: np.ndarray, min_confidence: float = 0.0) -> tuple[str, float]:
         """Recognize text inside an already-localized line crop."""
@@ -372,7 +354,7 @@ class CustomMlOcrEngine:
         return text, round(conf, 4)
 
     def has_rupee_symbol(self, crop_bgr: np.ndarray, min_prob: float = 0.70) -> bool:
-        """Return True if our trained CNN/MLP detects a '₹' glyph in ``crop_bgr``."""
+        """Return True if our trained PyTorch CNN detects a '₹' glyph in ``crop_bgr``."""
         if crop_bgr is None or crop_bgr.size == 0:
             return False
         matches = np.where(self._classes == "₹")[0]

@@ -202,6 +202,58 @@ class LocalHybridOcrEngine:
         self._cnn = CustomMlOcrEngine()
         self._rapid = RapidOcrEngine() if rapidocr_available() else None
         self._rec_only = None
+        self._cloud_cache_key = None
+        self._cloud_engine = None
+
+    def _get_cloud_fallback(self):
+        """Lazily build and cache the Gemini -> Groq fallback chain when enabled."""
+        from ..core.config import get_settings
+        from .gemini_engine import build_cloud_engine, gemini_configured, groq_configured
+
+        settings = get_settings()
+        if not settings.cloud_fallback or not (gemini_configured() or groq_configured()):
+            return None
+        cache_key = (
+            settings.gemini_api_key.strip(),
+            settings.groq_api_key.strip(),
+            settings.model,
+            settings.groq_model,
+        )
+        if self._cloud_engine is None or self._cloud_cache_key != cache_key:
+            self._cloud_engine = build_cloud_engine("gemini")
+            self._cloud_cache_key = cache_key
+        return self._cloud_engine
+
+    def _maybe_cloud_fallback(
+        self, image_bgr: np.ndarray, local_out: OcrOutput, min_confidence: float
+    ) -> OcrOutput:
+        """Fall back to Gemini -> Groq only if local OCR failed or is implausible."""
+        from ..core.config import get_settings
+        from .ocr_correction import text_plausibility
+
+        settings = get_settings()
+        local_plaus = text_plausibility([b.text for b in local_out.boxes]) if local_out.ok else 0.0
+        if local_out.ok and local_plaus >= settings.ocr_plausibility_min:
+            return local_out
+
+        cloud = self._get_cloud_fallback()
+        if cloud is None:
+            return local_out
+
+        try:
+            cloud_out = cloud.run(image_bgr, min_confidence=min_confidence)
+        except Exception as exc:
+            logger.warning("Cloud fallback failed (%s); keeping local OCR output.", exc)
+            return local_out
+
+        if not cloud_out.ok:
+            return local_out
+
+        cloud_plaus = text_plausibility([b.text for b in cloud_out.boxes])
+        if (not local_out.ok) or cloud_plaus > local_plaus:
+            cloud_out.engine = f"{cloud_out.engine} (fallback from {self.name})"
+            return cloud_out
+        return local_out
 
     def _get_rec_only(self):
         if self._rec_only is None and self._rapid is not None:
@@ -244,7 +296,8 @@ class LocalHybridOcrEngine:
         from .ocr_correction import text_plausibility
 
         if self._rapid is None:
-            return self._cnn.run(image_bgr, min_confidence=min_confidence)
+            cnn_out = self._cnn.run(image_bgr, min_confidence=min_confidence)
+            return self._maybe_cloud_fallback(image_bgr, cnn_out, min_confidence)
 
         started = time.perf_counter()
         rapid_out = self._rapid.run(image_bgr, min_confidence=0.0)
@@ -252,8 +305,8 @@ class LocalHybridOcrEngine:
             cnn_out = self._cnn.run(image_bgr, min_confidence=min_confidence)
             if cnn_out.ok:
                 cnn_out.engine = self.name
-                return cnn_out
-            return rapid_out
+                return self._maybe_cloud_fallback(image_bgr, cnn_out, min_confidence)
+            return self._maybe_cloud_fallback(image_bgr, rapid_out, min_confidence)
 
         # If the image yielded very few / mostly vertical boxes (e.g. a 90°
         # rotated front panel), try 90° CW and 90° CCW orientations and keep
@@ -483,7 +536,8 @@ class LocalHybridOcrEngine:
         for idx, box in enumerate(refined):
             box.line_index = idx
         elapsed = int((time.perf_counter() - started) * 1000)
-        return OcrOutput(boxes=refined, engine=self.name, elapsed_ms=elapsed)
+        local_out = OcrOutput(boxes=refined, engine=self.name, elapsed_ms=elapsed)
+        return self._maybe_cloud_fallback(image_bgr, local_out, min_confidence)
 
 
 def available_engines() -> dict[str, str]:

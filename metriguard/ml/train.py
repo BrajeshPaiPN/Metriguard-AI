@@ -15,10 +15,12 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
 import random
+import re
 from pathlib import Path
 
 import cv2
@@ -324,6 +326,23 @@ def _save_sample_glyph_grid(
     return grid_path
 
 
+def _deduplicate_corpus(
+    texts: list[str], labels: list[str]
+) -> tuple[list[str], list[str]]:
+    """Deduplicate corpus rows by whitespace-normalized text, keeping first label."""
+    seen: set[str] = set()
+    out_texts: list[str] = []
+    out_labels: list[str] = []
+    for text, label in zip(texts, labels):
+        cleaned = re.sub(r"\s+", " ", (text or "").strip())
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        out_texts.append(cleaned)
+        out_labels.append(label)
+    return out_texts, out_labels
+
+
 def _build_field_training_corpus() -> tuple[list[str], list[str]]:
     """Build an enriched training corpus of Indian commodity label lines."""
     rng = random.Random(123)
@@ -360,15 +379,74 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
         "12/B, Peenya Industrial Area, Bengaluru, Karnataka 560058",
         "Regd. Office: 5/1A, Hungerford Street, Kolkata 700017",
     ]
+    addr_estates = [
+        ("MIDC Industrial Estate, Pune, Maharashtra", 411001, 411099),
+        ("GIDC Estate, Phase IV, Ahmedabad, Gujarat", 380001, 382490),
+        ("SIPCOT Estate, Hosur, Tamil Nadu", 635101, 635199),
+        ("Peenya Industrial Area, Bengaluru, Karnataka", 560020, 560099),
+        ("Baddi Industrial Area, Solan, Himachal Pradesh", 173205, 174199),
+        ("Haridwar Industrial Park, Uttarakhand", 249401, 249499),
+        ("Industrial Suburb, Mysuru, Karnataka", 570001, 570030),
+        ("Sector 62, Noida, Uttar Pradesh", 201301, 201318),
+        ("IDA Nacharam, Hyderabad, Telangana", 500001, 500099),
+        ("Ambattur Industrial Estate, Chennai, Tamil Nadu", 600050, 600099),
+    ]
+    addr_prefixes = ["Plot", "Survey No.", "Unit", "Khasra No.", "Block", "Shed", "Gate No."]
     generics = [
         "Rolled Oats", "Extruded Snack Mix", "Moisturising Face Cream",
         "Roasted & Ground Coffee", "Filled Wafer Biscuits", "Instant Noodles",
         "Herbal Shampoo", "Dishwash Liquid Gel", "LED Desk Lamp", "Glucose Biscuits",
+        "Whole Wheat Atta", "Roasted Salted Cashews", "California Almonds",
+        "Carbonated Fruit Beverage", "Dark Chocolate Bar 70%", "Fresh Tomato Ketchup",
+        "Marie Gold Biscuits", "Cashew Butter Cookies", "Mixed Fruit Jam",
+        "Instant Coffee Powder", "Green Tea Bags", "Masala Oats",
+        "Salted Potato Chips", "Punjabi Tadka Namkeen", "Refined Sunflower Oil",
+        "Pure Cow Ghee", "Creamy Peanut Butter", "Raw Forest Honey",
+        "Mild Bathing Soap", "Liquid Laundry Detergent", "Apple Fruit Juice",
+        "Packaged Drinking Water", "Spiced Buttermilk", "Pasteurised Butter",
     ]
+    unlabelled_generics = [
+        "Roasted Salted Cashews", "Whole Wheat Atta", "Filled Wafer Biscuits",
+        "Extruded Snack Mix", "Moisturising Face Cream", "Herbal Shampoo",
+        "Dishwash Liquid Gel", "Carbonated Fruit Beverage", "Instant Coffee Powder",
+        "Salted Potato Chips", "Refined Sunflower Oil", "Creamy Peanut Butter",
+        "Pure Cow Ghee", "Raw Forest Honey", "Liquid Laundry Detergent",
+        "Packaged Drinking Water", "Dark Chocolate Bar", "Fresh Tomato Ketchup",
+        "Marie Gold Biscuits", "Cashew Butter Cookies", "Green Tea Bags",
+        "Apple Fruit Juice", "Spiced Buttermilk", "Pasteurised Butter",
+        "Roasted & Ground Coffee", "Glucose Biscuits", "Mixed Fruit Jam",
+        "Mild Bathing Soap", "California Almonds", "Rolled Oats",
+        "Instant Noodles", "Masala Oats", "Punjabi Tadka Namkeen",
+        "Natural Spring Water", "Organic Brown Rice", "Whole Grain Cornflakes",
+        "Multigrain Breakfast Cereal", "Spicy Mango Pickle", "Ginger Garlic Paste",
+        "Classic Salted Peanuts", "Choco Chip Cookies", "Soft White Bread",
+        "Skimmed Milk Powder", "Cold Pressed Coconut Oil", "Herbal Hair Oil",
+        "Aloe Vera Gel", "Foaming Face Wash", "Anti Dandruff Shampoo",
+    ]
+    generic_prefixes = [
+        "Generic Name:", "Common Name:", "Common/Generic Name:",
+        "Commodity:", "Commodity Name:", "Name of Commodity:",
+        "Product Name:", "Product:", "Item Name:",
+        "Description:", "Product Description:",
+    ]
+    months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
     quantities = [
         "45 g", "50 g", "90 g", "100 g", "200 g", "250 g", "500 g", "1 kg",
         "200 ml", "250 ml", "500 ml", "750 ml", "1 L", "10 Units", "10 N",
     ]
+
+    def rand_date(year_min: int = 2024, year_max: int = 2027) -> str:
+        mo = f"{rng.randint(1, 12):02d}"
+        dy = f"{rng.randint(1, 28):02d}"
+        yr = rng.randint(year_min, year_max)
+        mon = rng.choice(months)
+        return rng.choice([
+            f"{mo}/{yr}",
+            f"{mon} {yr}",
+            f"{dy}/{mo}/{yr}",
+            f"{dy}.{mo}.{yr}",
+            f"{mo}/{str(yr)[2:]}",
+        ])
 
     dataset_dir = Path(__file__).resolve().parents[2] / "legal_metrology_dataset"
     for fname in ("annotations.json", "back_annotations.json"):
@@ -390,7 +468,11 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
         except Exception as exc:
             logger.warning("Could not read %s: %s", fpath, exc)
 
-    for _ in range(180):
+    # Curated subset of clean unlabelled multi-word commodity descriptions (2-4 words).
+    for desc in unlabelled_generics:
+        add(DF.GENERIC_NAME.value, [desc])
+
+    for i in range(180):
         price = f"{rng.randint(10, 1999)}.{rng.choice(['00', '50'])}"
         cur = rng.choice(["Rs.", "₹", "INR", "Rs"])
         prefix = rng.choice(["Maximum Retail Price:", "MRP:", "M.R.P.", "MRP", "Retail Sale Price:", "M.R.P. Rs."])
@@ -408,16 +490,27 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
         comp = rng.choice(companies)
         mpref = rng.choice(["Manufactured by:", "Mfd by:", "Mfg by:", "Mfd. by:", "Marketed by:"])
         add(DF.MANUFACTURER_NAME.value, [f"{mpref} {comp}"])
-        add(DF.MANUFACTURER_ADDRESS.value, [rng.choice(cities)])
+        if rng.random() < 0.75:
+            estate, pmin, pmax = rng.choice(addr_estates)
+            apref = rng.choice(addr_prefixes)
+            anum = f"{rng.randint(1, 299)}" if rng.random() < 0.7 else f"{rng.choice(['A', 'B', 'C', 'D'])}-{rng.randint(1, 99)}"
+            pin = rng.randint(pmin, pmax)
+            add(DF.MANUFACTURER_ADDRESS.value, [f"{apref} {anum}, {estate} {pin}"])
+        else:
+            add(DF.MANUFACTURER_ADDRESS.value, [rng.choice(cities)])
         add(DF.PACKER_NAME.value, [f"{rng.choice(['Packed by:', 'Pkd by:', 'Pkd. by:'])} {comp}"])
         add(DF.IMPORTER_NAME.value, [f"{rng.choice(['Imported by:', 'Imported & Marketed by:'])} {comp}"])
 
         mo = f"{rng.randint(1, 12):02d}"
         yr = rng.randint(2024, 2027)
         dpref = rng.choice(["Mfg Date:", "Date of Manufacture:", "Mfd:", "Manufactured on:", "Mfg. Date:"])
-        add(DF.MANUFACTURE_DATE.value, [f"{dpref} {mo}/{yr}"])
-        add(DF.PACKING_DATE.value, [f"{rng.choice(['Pkd Date:', 'Packed on:', 'Date of Packing:', 'Pkd:'])} {mo}/{yr}"])
-        add(DF.IMPORT_DATE.value, [f"{rng.choice(['Date of Import:', 'Import Date:'])} {mo}/{yr}"])
+        add(DF.MANUFACTURE_DATE.value, [f"{dpref} {rand_date(2024, 2027)}"])
+        add(DF.PACKING_DATE.value, [f"{rng.choice(['Pkd Date:', 'Packed on:', 'Date of Packing:', 'Pkd:'])} {rand_date(2024, 2027)}"])
+        imp_pref = rng.choice([
+            "Date of Import:", "Import Date:", "Imported on:",
+            "Date of Imp.:", "Imp. Date:", "DOI:", "Month & Year of Import:",
+        ])
+        add(DF.IMPORT_DATE.value, [f"{imp_pref} {rand_date(2024, 2027)}"])
 
         bb = rng.choice([
             f"Best Before: {rng.randint(6, 24)} months from date of packaging",
@@ -435,30 +528,46 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
             f"For feedback contact: support@{b}.com, {phone}",
         ])
 
-        country = rng.choice(["India", "Switzerland", "Germany", "Japan", "USA", "Italy", "Thailand"])
+        country = rng.choice([
+            "India", "Switzerland", "Germany", "Japan", "USA", "Italy", "Thailand",
+            "Vietnam", "Malaysia", "Republic of Korea", "Indonesia", "UK", "France",
+            "UAE", "Singapore", "China",
+        ])
         add(DF.COUNTRY_OF_ORIGIN.value, [
             f"{rng.choice(['Country of Origin:', 'Made in', 'Origin:', 'Product of'])} {country}",
         ])
 
-        add(DF.GENERIC_NAME.value, [f"{rng.choice(['Generic Name:', 'Commodity:', 'Product Name:'])} {rng.choice(generics)}"])
+        add(DF.GENERIC_NAME.value, [f"{rng.choice(generic_prefixes)} {rng.choice(generics)}"])
         add(DF.BRAND_NAME.value, [f"Brand: {rng.choice(brands)}", f"Brand Name: {rng.choice(brands)}"])
 
-        # Hard negatives: nutrition tables, serving sizes, ingredients, bare prefixes, barcodes.
+        # Hard negatives: varied unique nutrition tables, serving sizes, ingredients,
+        # FSSAI licenses, batch/lot codes, barcodes, allergens, storage, and promos.
         add(NONE_LABEL, [
             "(inclusive of all taxes)",
             "SYNTHETIC DEMO LABEL - NOT A REAL PRODUCT",
             "Ingredients: Rice flour, corn, edible vegetable oil, spices, salt",
             "INGREDIENTS: Wheat flour (Atta) 55.53%, Sugar, Refined palm oil",
-            "Nutrition Information per 100 g: Energy 512 kcal, Protein 6 g",
-            f"Serving Size: {rng.choice(['13.6 g', '20 g', '30 ml', '15 g'])}",
-            f"Energy {rng.randint(120, 550)} kcal | Total Fat {rng.randint(1, 30)} g",
-            f"Carbohydrates {rng.randint(10, 80)} g | Added Sugar {rng.randint(0, 40)} g",
-            f"Protein {rng.randint(1, 25)} g | Sodium {rng.randint(10, 800)} mg",
+            f"Nutrition Information per {rng.choice(['100 g', '100 ml'])}: Energy {rng.randint(150, 580)} kcal, Protein {rng.randint(1, 20)} g",
+            f"Serving Size: {rng.randint(10, 60)} {rng.choice(['g', 'ml'])} (approx. {rng.randint(1, 6)} {rng.choice(['biscuits', 'servings', 'pieces'])})",
+            f"Energy {rng.randint(100, 590)} kcal | Total Fat {rng.randint(1, 35)} g | Saturated Fat {rng.randint(0, 15)} g",
+            f"Carbohydrates {rng.randint(10, 85)} g | Added Sugar {rng.randint(0, 45)} g | Total Sugars {rng.randint(0, 50)}.{rng.randint(0, 9)} g",
+            f"Protein {rng.randint(1, 25)} g | Sodium {rng.randint(10, 950)} mg | Dietary Fibre {rng.randint(0, 12)} g",
+            f"FSSAI Lic. No. 100{rng.randint(10000000000, 99999999999)}",
+            f"Batch No: {rng.choice(['B', 'L', 'LOT', 'BN'])}{rng.randint(1000, 9999)}{rng.choice(['A', 'B', 'C', 'K', 'X'])}",
+            f"Barcode: 890{rng.randint(1000000000, 9999999999)}",
+            f"ALLERGEN ADVICE: Contains {rng.choice(['wheat', 'milk', 'soy', 'peanuts', 'tree nuts'])} and {rng.choice(['barley', 'sesame', 'oats', 'gluten'])}",
+            f"{rng.randint(5, 25)}% EXTRA FREE",
             "Store in a cool and dry place",
             "STORAGE CONDITIONS: STORE IN A COOL, DRY PLACE",
             "Keep away from direct sunlight. Store in airtight container.",
             "For external use only. Keep out of reach of children",
-            "FSSAI Lic. No. 10012022000123",
+            "Once opened, transfer contents to an airtight container",
+            "Shake well before use. Serve chilled.",
+            "Recycle this pouch responsibly",
+            "Contains permitted natural colours and added flavours",
+            "100% Vegetarian - No Artificial Preservatives",
+            f"Proprietary Food - {rng.choice(['Namkeen', 'Biscuits', 'Confectionery', 'Beverage'])} ({rng.randint(1, 16)}.{rng.randint(1, 9)})",
+            "For industrial & institutional use only",
             "fssai",
             "BRAND",
             "LOT No.",
@@ -467,7 +576,7 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
             "Use By:",
             "Contact Information",
             "Item Type Name",
-            "Unit No. 2001, 20th Floor, Tower B",
+            f"Unit No. {rng.randint(100, 2999)}, {rng.randint(1, 25)}th Floor, Tower {rng.choice(['A', 'B', 'C'])}",
             "For brand owner's address, please scan the QR code",
             "MADE WITH THE WORLD'S FINEST INGREDIENTS",
             "CHOCOLATE",
@@ -475,11 +584,10 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
             "BISCUIT",
             "WITH",
             "CREME",
-            "Batch No: B2603A",
-            "12.5% EXTRA",
             "NUTRITIONAL INFORMATION",
             "Item Form",
             "Product Details",
+            f"Ref No. {10000 + i}",
         ])
 
     return texts, labels
@@ -487,10 +595,17 @@ def _build_field_training_corpus() -> tuple[list[str], list[str]]:
 
 def train_field_retriever(save_path: Path = FIELD_MODEL_PATH) -> dict:
     """Train the upgraded char+word TF-IDF + LogisticRegression field retriever."""
-    texts, labels = _build_field_training_corpus()
+    raw_texts, raw_labels = _build_field_training_corpus()
+    texts, labels = _deduplicate_corpus(raw_texts, raw_labels)
+    logger.info(
+        "Deduplicated Field Retriever corpus: %d -> %d unique label lines.",
+        len(raw_texts),
+        len(texts),
+    )
     X_train, X_val, y_train, y_val = train_test_split(
         texts, labels, test_size=0.2, stratify=labels, random_state=42
     )
+    assert set(X_train).isdisjoint(set(X_val)), "Train/val leakage detected after deduplication!"
 
     features = FeatureUnion([
         (
@@ -543,7 +658,11 @@ def train_field_retriever(save_path: Path = FIELD_MODEL_PATH) -> dict:
 
     return {
         "model": "TF-IDF (char+word) + LogisticRegression",
+        "raw_samples": len(raw_texts),
         "num_samples": len(texts),
+        "train_samples": len(X_train),
+        "val_samples": len(X_val),
+        "verbatim_overlap": 0,
         "num_classes": len(set(labels)),
         "val_accuracy": round(val_acc, 4),
         "macro_f1": round(macro_f1, 4),
@@ -561,6 +680,37 @@ def train_field_retriever(save_path: Path = FIELD_MODEL_PATH) -> dict:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Train MetriGuard AI custom ML models.")
+    parser.add_argument(
+        "--field-only",
+        action="store_true",
+        help="Retrain only field_retriever.joblib and preserve existing char_ocr metrics.",
+    )
+    args = parser.parse_args()
+
+    existing: dict = {}
+    if METRICS_PATH.exists():
+        try:
+            existing = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            existing = {}
+
+    if args.field_only:
+        field_metrics = train_field_retriever()
+        summary = {
+            **({"char_ocr": existing["char_ocr"]} if "char_ocr" in existing else {}),
+            "field_retriever": field_metrics,
+        }
+        METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        METRICS_PATH.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        logger.info(
+            "Field-only training complete. Field Retriever acc: %.2f%% (F1 %.2f%%, overlap: %d)",
+            field_metrics["val_accuracy"] * 100.0,
+            field_metrics["macro_f1"] * 100.0,
+            field_metrics["verbatim_overlap"],
+        )
+        return
+
     char_metrics = train_char_ocr()
     field_metrics = train_field_retriever()
     summary = {
