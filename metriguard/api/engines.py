@@ -18,14 +18,15 @@ _guard = threading.Lock()
 
 
 CLOUD_ENGINES = ("gemini", "groq")
-LOCAL_PRIORITY = ("local", "custom", "rapidocr")
+LOCAL_PRIORITY = ("local", "rapidocr")
 
 
 def usable_engines() -> dict[str, str]:
     """Engines the web application may use: local ML first, Gemini/Groq as fallback.
 
-    Cloud engines are only offered when their API keys are configured, and can
-    be forced off with ENABLE_CLOUD_ENGINES=false.
+    The standalone ``custom`` CNN stays internal to ``LocalHybridOcrEngine`` and
+    is not shown in the web dropdown. Cloud engines are only offered when their
+    API keys are configured, and can be forced off with ENABLE_CLOUD_ENGINES=false.
     """
     import os
 
@@ -35,9 +36,8 @@ def usable_engines() -> dict[str, str]:
     disable_cloud = os.environ.get("ENABLE_CLOUD_ENGINES", "").strip().lower() in (
         "0", "false", "no", "off",
     )
-    if disable_cloud:
-        return {k: v for k, v in engines.items() if k in LOCAL_PRIORITY}
-    return engines
+    allowed = LOCAL_PRIORITY if disable_cloud else (*LOCAL_PRIORITY, *CLOUD_ENGINES)
+    return {k: v for k, v in engines.items() if k in allowed}
 
 
 def engine_key(name: str | None) -> str:

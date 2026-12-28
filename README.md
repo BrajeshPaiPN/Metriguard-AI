@@ -148,7 +148,7 @@ Up to **8 images** (JPG, PNG, WebP, BMP; max `10 MB` each, validated by magic-by
 - **Camera** — live browser camera capture (requires localhost or HTTPS)
 - **Demo** — five runtime-rendered synthetic compliance scenarios
 
-Assign each image its panel category (`Front panel`, `Back panel`, `Side panel`, `MRP close-up`, `E-commerce listing`, etc.). Select the engine (`Local Hybrid ML` by default, which shows the active `Gemini -> Groq fallback` chain when API keys are configured; `Custom PyTorch CNN` and `RapidOCR PP-OCRv6` are always available, and `Gemini` / `Groq` appear as selectable fallback engines when keys are set), optionally supply physical package dimensions for Rule 7 calibration, and click **Run analysis**.
+Assign each image its panel category (`Front panel`, `Back panel`, `Side panel`, `MRP close-up`, `E-commerce listing`, etc.). Select the engine (`Local Hybrid ML` by default, which shows the active `Gemini -> Groq fallback` chain when API keys are configured; `RapidOCR PP-OCRv6` is always available, and `Gemini` / `Groq` appear as selectable fallback engines when keys are set), optionally supply physical package dimensions for Rule 7 calibration, and click **Run analysis**.
 
 ### 2. Inspect results (**Inspection detail**)
 

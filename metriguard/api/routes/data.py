@@ -16,7 +16,6 @@ router = APIRouter(tags=["data"])
 
 ENGINE_LABELS = {
     "local": "Local Hybrid ML (PP-OCRv6 + PyTorch CNN, offline)",
-    "custom": "Custom PyTorch CNN (trained in-house, offline)",
     "rapidocr": "RapidOCR PP-OCRv6 (pretrained ONNX, offline)",
     "gemini": "Gemini vision (cloud API)",
 }
