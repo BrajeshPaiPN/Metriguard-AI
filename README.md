@@ -322,14 +322,27 @@ python -m pytest tests/ -v
 
 All metrics below are from verified held-out validation splits, cross-font / out-of-distribution (OOD) test sets, and the 200-image real-world Open Food Facts India benchmark (machine-readable training metrics are also exported to [`metriguard/ml/models/training_metrics.json`](metriguard/ml/models/training_metrics.json) and served at `GET /api/ml/metrics`).
 
+#### Validation & test datasets used
+
+1. **Synthetic Multi-Font Glyph Validation & Test Datasets (`CharOCRCNN`):**
+   - *Training 12% stratified split:* `35,750` augmented `32×32` binary glyph masks (`31,460` train / `4,290` val) across `80` classes rendered in memory by `metriguard/ml/train.py` from 56 font/size variants (7 fonts × 8 sizes with ±8° rotation, Gaussian blur, sensor noise, dilate/erode).
+   - *In-distribution held-out glyph test:* `6,396` freshly rendered glyphs across 5 matching training font families on Windows (`arial.ttf`, `arialbd.ttf`, `verdana.ttf`, `trebuc.ttf`, `cour.ttf`, sizes 14/21/30/36, clean + 3× augmented, seed 2026).
+   - *Cross-font held-out glyph test:* `8,949` freshly rendered glyphs across 7 Windows fonts including 4 unseen fonts (`times.ttf`, `calibri.ttf`, `georgia.ttf`, `consola.ttf` plus `arial.ttf`, `arialbd.ttf`, `verdana.ttf`, clean + 3× augmented, seed 999).
+2. **Deduplicated Indian Commodity Label-Line Validation Split (`CustomFieldRetriever`):** `16,259` raw lines combining Indian LMPC declaration templates, OCR-noise variants, hard `NONE` negatives, and real product/brand/quantity metadata from Open Food Facts India (`annotations.json` & `back_annotations.json`), deduplicated to `6,339` unique lines before 80/20 stratified split (`5,071` train / `1,268` held-out val, **0 verbatim overlap**).
+3. **Out-of-Distribution (OOD) Unseen Indian Label-Line Test Set (`CustomFieldRetriever`):** `83` hand-curated unseen packaging lines spanning all 16 classes (unseen Indian brands/manufacturers/PIN-coded addresses, alternate abbreviations like `DOM`, `DOI`, `USP`, `BB`, noisy OCR glitches, multi-field single lines, and 14 hard `NONE` distractors such as nutrition rows, FSSAI numbers, allergens, batch codes, and barcodes).
+4. **Real-World Open Food Facts India Packaging Dataset (End-to-End Field Benchmark & Real OCR Check):** `200` full-resolution real photographs of Indian retail products downloaded from Open Food Facts (`100` front/packaging via `import_json_front.py` + `100` back-of-pack via `import_json_back.py`, covering `73` brands and `143` products with crowd-sourced ground-truth net quantity; saved locally under `legal_metrology_dataset/`).
+5. **Synthetic Compliance Demo Scenarios:** `5` runtime-rendered Indian commodity label & e-commerce listing scenarios in `metriguard/demo/generator.py` exercising all 22 LMPC Rules 2011 checks.
+
 #### Summary across held-out validation & test sets
 
 | Model | Evaluation Set | Size | Accuracy | Macro-P | Macro-R | Macro-F1 | Weighted-F1 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`CharOCRCNN`** (`char_ocr_cnn.pt`, 80 classes) | Stratified 12% held-out validation split | 4,290 glyphs (31,460 train) | **86.46%** | — | — | **86.42%** | **86.46%** |
-| **`CharOCRCNN`** | Cross-font held-out test (7 Windows fonts, clean + 3× aug) | 8,949 glyphs | **85.02%** | — | — | — | — |
+| **`CharOCRCNN`** (`char_ocr_cnn.pt`, 80 classes) | In-distribution held-out glyph test (5 matching training fonts, clean + 3× aug) | 6,396 glyphs | **88.24%** | **88.46%** | **88.24%** | **88.17%** | **88.17%** |
+| **`CharOCRCNN`** | Cross-font held-out test (7 Windows fonts incl. 4 unseen, clean + 3× aug) | 8,949 glyphs | **85.02%** | **85.63%** | **85.02%** | **85.01%** | **85.02%** |
 | **`CustomFieldRetriever`** (`field_retriever.joblib`, 16 classes) | Deduplicated 20% held-out validation split (**0 verbatim overlap**) | 1,268 lines (5,071 train) | **99.61%** | **99.62%** | **99.70%** | **99.66%** | **99.61%** |
-| **`CustomFieldRetriever`** | Out-of-distribution (OOD) unseen Indian label-line test | 83 lines (all 16 classes) | **86.75%** (72/83) | **91.0%** | **84.0%** | **84.38%** | **86.75%** |
+| **`CustomFieldRetriever`** | Out-of-distribution (OOD) unseen Indian label-line test | 83 lines (all 16 classes) | **86.75%** (72/83) | **91.00%** | **84.00%** | **84.38%** | **86.75%** |
+
+*Note:* The original training-run 12% stratified validation split saved in [`training_metrics.json`](metriguard/ml/models/training_metrics.json) (`4,290` val / `31,460` train on macOS fonts) recorded **86.46%** Accuracy, **86.42%** Macro-F1, and **86.46%** Weighted-F1 (macro precision/recall were not logged by that earlier training script).
 
 #### `CharOCRCNN` cross-font held-out accuracy (clean vs. augmented)
 
