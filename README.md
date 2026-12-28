@@ -318,6 +318,58 @@ Run the full test suite (**249 tests passing** covering rules, extraction, MRP d
 python -m pytest tests/ -v
 ```
 
+### Model validation & held-out test results
+
+All metrics below are from verified held-out validation splits, cross-font / out-of-distribution (OOD) test sets, and the 200-image real-world Open Food Facts India benchmark (machine-readable training metrics are also exported to [`metriguard/ml/models/training_metrics.json`](metriguard/ml/models/training_metrics.json) and served at `GET /api/ml/metrics`).
+
+#### Summary across held-out validation & test sets
+
+| Model | Evaluation Set | Size | Accuracy | Macro-P | Macro-R | Macro-F1 | Weighted-F1 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **`CharOCRCNN`** (`char_ocr_cnn.pt`, 80 classes) | Stratified 12% held-out validation split | 4,290 glyphs (31,460 train) | **86.46%** | — | — | **86.42%** | **86.46%** |
+| **`CharOCRCNN`** | Cross-font held-out test (7 Windows fonts, clean + 3× aug) | 8,949 glyphs | **85.02%** | — | — | — | — |
+| **`CustomFieldRetriever`** (`field_retriever.joblib`, 16 classes) | Deduplicated 20% held-out validation split (**0 verbatim overlap**) | 1,268 lines (5,071 train) | **99.61%** | **99.62%** | **99.70%** | **99.66%** | **99.61%** |
+| **`CustomFieldRetriever`** | Out-of-distribution (OOD) unseen Indian label-line test | 83 lines (all 16 classes) | **86.75%** (72/83) | **91.0%** | **84.0%** | **84.38%** | **86.75%** |
+
+#### `CharOCRCNN` cross-font held-out accuracy (clean vs. augmented)
+
+| Font | Category | Clean Accuracy | Augmented Accuracy |
+| --- | --- | --- | --- |
+| `arial.ttf` | In-distribution sans | 92.16% | 84.98% |
+| `arialbd.ttf` | In-distribution bold | 93.12% | 86.34% |
+| `verdana.ttf` | In-distribution wide | 92.81% | 86.65% |
+| `consola.ttf` | Unseen monospace | 92.50% | 81.33% |
+| `georgia.ttf` | Unseen serif | 90.00% | 81.32% |
+| `calibri.ttf` | Unseen sans | 89.06% | 80.92% |
+| `times.ttf` | Unseen serif | 87.77% | 79.44% |
+
+#### `CustomFieldRetriever` OOD per-class breakdown (83 unseen lines)
+
+| Class | Precision | Recall | F1-Score | Support |
+| --- | --- | --- | --- | --- |
+| `COUNTRY_OF_ORIGIN` | 1.00 | 1.00 | **1.00** | 4 |
+| `MANUFACTURER_ADDRESS` | 1.00 | 1.00 | **1.00** | 5 |
+| `PACKER_NAME` | 1.00 | 1.00 | **1.00** | 3 |
+| `UNIT_SALE_PRICE` | 1.00 | 1.00 | **1.00** | 4 |
+| `NET_QUANTITY` | 1.00 | 0.88 | **0.93** | 8 |
+| `RETAIL_SALE_PRICE` | 1.00 | 0.88 | **0.93** | 8 |
+| `BEST_BEFORE` | 1.00 | 0.83 | **0.91** | 6 |
+| `CONSUMER_CARE` | 1.00 | 0.80 | **0.89** | 5 |
+| `GENERIC_NAME` | 0.80 | 1.00 | **0.89** | 4 |
+| `NONE` | 0.74 | 1.00 | **0.85** | 14 |
+| `MANUFACTURE_DATE` | 0.83 | 0.83 | **0.83** | 6 |
+| `PACKING_DATE` | 1.00 | 0.67 | **0.80** | 3 |
+| `MANUFACTURER_NAME` | 0.80 | 0.67 | **0.73** | 6 |
+| `BRAND_NAME` | 1.00 | 0.50 | **0.67** | 2 |
+| `IMPORT_DATE` | 0.40 | 1.00 | **0.57** | 2 |
+| `IMPORTER_NAME` | 1.00 | 0.33 | **0.50** | 3 |
+
+*Real-world sanity check on `570` RapidOCR lines from `30` Open Food Facts India back-of-pack photos:* **0 `BRAND_NAME` false positives** (reduced from 116 before upgrading from `main`), with **29** plausible declarations accepted (`GENERIC_NAME`: 10 — including 4 genuine product names and 6 ingredient/OCR fragments; `MANUFACTURER_ADDRESS`: 6; `MANUFACTURER_NAME`: 5; `CONSUMER_CARE`: 5; `RETAIL_SALE_PRICE`: 1; `UNIT_SALE_PRICE`: 1; `COUNTRY_OF_ORIGIN`: 1).
+
+#### Synthetic demo scenarios
+
+All 5 built-in scenarios matched verdicts (**5/5**) across `local`, `rapidocr`, and standalone `custom` CNN (`COMPLIANT` on Demos 1 & 5, `NON_COMPLIANT` on Demo 2, `REVIEW_REQUIRED` on Demos 3 & 4).
+
 ### Real-product dataset & field benchmark
 
 Download real Indian packaged-product photos from Open Food Facts and benchmark local engines:
@@ -336,7 +388,11 @@ Verified benchmark across **200 real Indian packaged-product photos** (100 front
 | `rapidocr` (PP-OCRv6 standalone) | 97.0% | 86.8% | **47.7%** | **7.7%** | 3.0% | **1,753 ms** |
 | `custom` (standalone PyTorch CNN) | 1.0% | 9.9% | 4.7% | 4.2% | 99.0% | 5,644 ms |
 
-Results are cached under `data/benchmark/` and displayed on the in-app **Field benchmark** page.
+**Front vs. back panel breakdown (`local` Hybrid):**
+- **Front panel (n=100):** 99.0% readable, 92.3% mean plausibility, 61.9% brand recall, 6.9% net-qty accuracy.
+- **Back panel (n=100):** 97.0% readable, 90.0% mean plausibility, 31.2% brand recall, 8.5% net-qty accuracy.
+
+*Note:* Standalone `custom` CNN still gates `INCONCLUSIVE` on 99.0% of real photos because classical OpenCV connected-component segmentation breaks on curved/glossy/cluttered packaging. `LocalHybridOcrEngine` resolves this by pairing PP-OCRv6 scene-text detection with `CharOCRCNN` verification and `₹` glyph detection. Results are cached under `data/benchmark/` and displayed on the in-app **Field benchmark** page.
 
 ---
 
