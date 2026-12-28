@@ -36,6 +36,30 @@ def test_health_and_meta_are_public(client):
     assert not any(e["key"] in ("gemini", "groq") for e in meta["engines"])
 
 
+def test_meta_exposes_gemini_and_groq_as_fallback_when_configured(client, monkeypatch):
+    from metriguard.core.config import get_settings
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.setenv("CLOUD_FALLBACK", "true")
+    monkeypatch.delenv("ENABLE_CLOUD_ENGINES", raising=False)
+    get_settings.cache_clear()
+    try:
+        meta = client.get("/api/meta").json()
+        assert meta["default_engine"] == "local"
+        keys = {e["key"]: e["label"] for e in meta["engines"]}
+        assert "gemini" in keys and "groq" in keys
+        assert "Gemini -> Groq fallback" in keys["local"]
+
+        monkeypatch.setenv("ENABLE_CLOUD_ENGINES", "false")
+        meta_off = client.get("/api/meta").json()
+        keys_off = {e["key"] for e in meta_off["engines"]}
+        assert "local" in keys_off
+        assert "gemini" not in keys_off and "groq" not in keys_off
+    finally:
+        get_settings.cache_clear()
+
+
 def test_ml_metrics_endpoint(client):
     login(client, "inspector", "inspect123")
     r = client.get("/api/ml/metrics")

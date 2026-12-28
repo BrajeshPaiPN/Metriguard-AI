@@ -27,6 +27,7 @@ def meta() -> dict:
     """Public application metadata (used on the sign-in page)."""
     from ...compliance.engine import load_ruleset
     from ...dataset.off_dataset import load_dataset
+    from ...perception.gemini_engine import gemini_configured, groq_configured
     from ..engines import CLOUD_ENGINES, LOCAL_PRIORITY, usable_engines
 
     settings = get_settings()
@@ -40,6 +41,17 @@ def meta() -> dict:
         (k for k in (*LOCAL_PRIORITY, *CLOUD_ENGINES) if k in engines),
         next(iter(engines), ""),
     )
+    fallback_chain = []
+    if settings.cloud_fallback:
+        if gemini_configured():
+            fallback_chain.append("Gemini")
+        if groq_configured():
+            fallback_chain.append("Groq")
+    local_label = (
+        f"Local Hybrid ML (PP-OCRv6 + PyTorch CNN, {' -> '.join(fallback_chain)} fallback)"
+        if fallback_chain
+        else ENGINE_LABELS["local"]
+    )
     return {
         "app": "MetriGuard",
         "ruleset": {
@@ -47,7 +59,17 @@ def meta() -> dict:
             "version": ruleset.get("version", ""),
             "rule_count": len(ruleset.get("rules", [])),
         },
-        "engines": [{"key": k, "label": str(v) if k in CLOUD_ENGINES else ENGINE_LABELS.get(k, str(v))} for k, v in engines.items()],
+        "engines": [
+            {
+                "key": k,
+                "label": (
+                    local_label
+                    if k == "local"
+                    else (str(v) if k in CLOUD_ENGINES else ENGINE_LABELS.get(k, str(v)))
+                ),
+            }
+            for k, v in engines.items()
+        ],
         "default_engine": default_eng,
         "llm_enabled": settings.llm_enabled,
         "dataset_count": dataset_count,

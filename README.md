@@ -8,7 +8,7 @@
 [![PyTorch](https://img.shields.io/badge/ML-PyTorch%20CNN%20%2B%20scikit--learn-ee4c2c.svg)](metriguard/ml/)
 [![FastAPI](https://img.shields.io/badge/api-FastAPI-123b63.svg)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/client-React%2019%20%2B%20TypeScript-123b63.svg)](web/)
-[![Tests](https://img.shields.io/badge/tests-240%20functional%20passing-2F6F4E.svg)](#11-testing)
+[![Tests](https://img.shields.io/badge/tests-249%20passing-2F6F4E.svg)](#11-testing--field-benchmarking)
 [![Licence](https://img.shields.io/badge/licence-MIT-informational.svg)](LICENSE)
 
 ---
@@ -48,7 +48,7 @@ MetriGuard AI is a full-stack compliance screening system built with **FastAPI**
 | Design Principle | How It Is Enforced |
 | --- | --- |
 | **ML reads; deterministic rules decide** | Trained ML models handle optical character recognition and gap-fill field classification. Statutory compliance is decided exclusively by deterministic Python validators tied to versioned rule definitions. |
-| **Local-first execution** | By default, all live web inspections run offline via `LocalHybridOcrEngine` (PP-OCRv6 + custom PyTorch `CharOCRCNN`) and `CustomFieldRetriever` (`TF-IDF + LogisticRegression`). |
+| **Local-first with cloud fallback** | All live web inspections run offline by default via `LocalHybridOcrEngine` (PP-OCRv6 + custom PyTorch `CharOCRCNN`) and `CustomFieldRetriever` (`TF-IDF + LogisticRegression`). When API keys are configured and local OCR fails or falls below `OCR_PLAUSIBILITY_MIN`, it automatically falls back to **Gemini → Groq**. |
 | **No invented law** | All 22 rules live in [`metriguard/compliance/rules/lmpc_2011.json`](metriguard/compliance/rules/lmpc_2011.json) with `rule_id`, `legal_reference`, `requirement`, `source`, and `version`. |
 | **Pixels are not millimetres** | Character heights are measured in **pixels** and converted to **millimetres** only when physical package dimensions are calibrated. Uncalibrated checks route to `REQUIRES_HUMAN_REVIEW`. |
 | **Uncertainty is surfaced explicitly** | Low-readability or ambiguous regions trigger `REQUIRES_HUMAN_REVIEW` or `INCONCLUSIVE` rather than false non-compliance assertions. |
@@ -98,7 +98,7 @@ Copy `.env.example` to `.env`:
 cp .env.example .env
 ```
 
-Default settings run 100% locally:
+Default settings run locally with automatic **Gemini → Groq** fallback only when API keys are configured and local OCR fails or falls below `OCR_PLAUSIBILITY_MIN`:
 
 ```env
 PROVIDER=custom_ml
@@ -108,8 +108,14 @@ OCR_MIN_CONFIDENCE=0.50
 OCR_MAX_SIDE_PX=2200
 OCR_CORRECTION=true
 OCR_PLAUSIBILITY_MIN=0.45
+CLOUD_FALLBACK=true
+GEMINI_API_KEY=
+GROQ_API_KEY=
+GROQ_MODEL=qwen/qwen3.8-27b
 SEED_DEMO_DATA=true
 ```
+
+Set `CLOUD_FALLBACK=false` to disable automatic fallback during local inspections, or `ENABLE_CLOUD_ENGINES=false` to hide Gemini and Groq from the API engine selector entirely.
 
 ### Frontend & API development mode
 
@@ -142,7 +148,7 @@ Up to **8 images** (JPG, PNG, WebP, BMP; max `10 MB` each, validated by magic-by
 - **Camera** — live browser camera capture (requires localhost or HTTPS)
 - **Demo** — five runtime-rendered synthetic compliance scenarios
 
-Assign each image its panel category (`Front panel`, `Back panel`, `Side panel`, `MRP close-up`, `E-commerce listing`, etc.). Select the local ML engine (`Local Hybrid ML` by default, or `Custom PyTorch CNN` / `RapidOCR PP-OCRv6`), optionally supply physical package dimensions for Rule 7 calibration, and click **Run analysis**.
+Assign each image its panel category (`Front panel`, `Back panel`, `Side panel`, `MRP close-up`, `E-commerce listing`, etc.). Select the engine (`Local Hybrid ML` by default, which shows the active `Gemini -> Groq fallback` chain when API keys are configured; `Custom PyTorch CNN` and `RapidOCR PP-OCRv6` are always available, and `Gemini` / `Groq` appear as selectable fallback engines when keys are set), optionally supply physical package dimensions for Rule 7 calibration, and click **Run analysis**.
 
 ### 2. Inspect results (**Inspection detail**)
 
@@ -203,6 +209,7 @@ OCR PERCEPTION (perception/ocr_engine.py + ml/char_ocr.py)
    │    • PyTorch CharOCRCNN verification on low-confidence boxes
    │    • PyTorch CharOCRCNN '₹' glyph detection on MRP regions
    │    • Coding-window strip upscaling for faint inkjet MFD / USE BY dates
+   │    • Automatic Gemini → Groq fallback (if keys set & local output fails / < OCR_PLAUSIBILITY_MIN)
    └─ Domain OCR repair & compound-token plausibility gating (ocr_correction.py)
    ↓
 INTERPRETATION (interpretation/extractor.py + ml/field_retriever.py)
@@ -229,13 +236,14 @@ Both models are trained and evaluated via [`metriguard/ml/train.py`](metriguard/
 
 2. **Declaration Field & Value Retriever (`CustomFieldRetriever` — [`field_retriever.joblib`](metriguard/ml/models/field_retriever.joblib))**
    - **Architecture:** `FeatureUnion` combining character n-grams (`char_wb`, `2–5`, `25,000` features) and word n-grams (`1–3`, `12,000` features) with multinomial `LogisticRegression` (`C=8.0`), paired with prefix stripping and per-field plausibility validation.
-   - **Training Data:** `13,443` synthetic, OCR-noisy, and dataset-enriched label lines across `16` classes (`15` statutory declaration fields + `NONE` hard negatives including nutrition tables, serving sizes, and bare prefixes).
-   - **Metrics:** **100.00% validation accuracy** and **100.00% macro-F1** on the held-out 20% stratified split.
+   - **Training Data:** `16,259` raw synthetic, OCR-noisy, and dataset-enriched label lines deduplicated **before** splitting into `6,339` unique lines (`5,071` train / `1,268` val, **`0` verbatim train/val overlap**) across `16` classes (`15` statutory declaration fields + `NONE` hard negatives). Includes enriched `GENERIC_NAME` and `IMPORT_DATE` examples, varied Indian industrial addresses, and randomized nutrition/FSSAI/batch/barcode/allergen hard negatives.
+   - **Metrics:** **99.61% validation accuracy** and **99.66% macro-F1** on the deduplicated 20% stratified split (**86.75% accuracy / 84.38% macro-F1** on an 83-line out-of-distribution benchmark).
 
-Retrain both models and regenerate [`training_metrics.json`](metriguard/ml/models/training_metrics.json):
+Retrain both models and regenerate [`training_metrics.json`](metriguard/ml/models/training_metrics.json), or retrain only the field retriever (preserving `char_ocr_cnn.pt` and its existing metrics):
 
 ```bash
 python3 -m metriguard.ml.train
+python3 -m metriguard.ml.train --field-only
 ```
 
 ### Reliability & partial-illegibility guards
@@ -304,13 +312,11 @@ When a mandatory declaration is absent, the full examined panel is attached so n
 
 ### Automated tests
 
-Run the functional test suite (`240` tests covering rules, extraction, MRP detection, coordinate round-trips, custom PyTorch CNN & field retriever, reporting, security, and API workflows):
+Run the full test suite (**249 tests passing** covering rules, extraction, MRP detection, coordinate round-trips, custom PyTorch CNN & deduplicated field retriever, Gemini → Groq fallback, reporting, security, and API workflows):
 
 ```bash
-python3 -m pytest -k "not test_exactly_one_opencv_distribution_is_installed and not test_every_pinned_requirement_is_installed_at_that_version" -v
+python -m pytest tests/ -v
 ```
-
-*(Note: `tests/test_dependencies.py` includes two strict environment-pin assertions intended for clean `requirements.txt`-only deployments without `torch` or `rapidocr` extras.)*
 
 ### Real-product dataset & field benchmark
 
@@ -321,6 +327,14 @@ python3 import_json_front.py
 python3 import_json_back.py
 python3 scripts/run_benchmark.py --engine local --engine custom --engine rapidocr
 ```
+
+Verified benchmark across **200 real Indian packaged-product photos** (100 front, 100 back, 73 brands, 143 with ground-truth net quantity):
+
+| Engine | Readable % | Mean Plausibility | Brand Recall | Net Qty Accuracy | Gate Tripped % | Median Latency |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`local` (PP-OCRv6 + PyTorch CNN)** | **98.0%** | **91.2%** | 46.6% | **7.7%** | **2.0%** | 3,284 ms |
+| `rapidocr` (PP-OCRv6 standalone) | 97.0% | 86.8% | **47.7%** | **7.7%** | 3.0% | **1,753 ms** |
+| `custom` (standalone PyTorch CNN) | 1.0% | 9.9% | 4.7% | 4.2% | 99.0% | 5,644 ms |
 
 Results are cached under `data/benchmark/` and displayed on the in-app **Field benchmark** page.
 
@@ -352,7 +366,7 @@ Metriguard-AI/
 │   │   ├── ocr_engine.py           # LocalHybridOcrEngine, CustomMlOcrEngine, RapidOcrEngine
 │   │   ├── ocr_correction.py       # Domain-lexicon repair, inkjet fixes, text_plausibility
 │   │   ├── quality.py              # Sharpness, contrast, brightness, skew metrics
-│   │   └── gemini_engine.py        # Optional cloud vision adapter (disabled by default)
+│   │   └── gemini_engine.py        # Automatic Gemini → Groq cloud vision fallback (when API keys are set)
 │   ├── interpretation/
 │   │   ├── patterns.py             # Indian label regexes (MRP, USP, dates, units, phones)
 │   │   ├── extractor.py            # 2D spatial, shifted-column & coding-pair extraction

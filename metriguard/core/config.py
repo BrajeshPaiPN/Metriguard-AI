@@ -89,6 +89,9 @@ class Settings:
     #: Below this text-plausibility the OCR is treated as unreliable and the
     #: inspection is marked inconclusive instead of non-compliant.
     ocr_plausibility_min: float = 0.45
+    #: Automatically fall back to Gemini -> Groq when local OCR fails or falls
+    #: below ocr_plausibility_min and API keys are configured.
+    cloud_fallback: bool = True
 
     # Demo
     seed_demo_data: bool = True
@@ -127,6 +130,7 @@ def get_settings() -> Settings:
         ocr_engine=get_setting("OCR_ENGINE", "local").strip().lower() or "local",
         ocr_correction=_get_bool("OCR_CORRECTION", True),
         ocr_plausibility_min=_get_float("OCR_PLAUSIBILITY_MIN", 0.45),
+        cloud_fallback=_get_bool("CLOUD_FALLBACK", True),
         seed_demo_data=_get_bool("SEED_DEMO_DATA", True),
     )
 

@@ -22,20 +22,22 @@ LOCAL_PRIORITY = ("local", "custom", "rapidocr")
 
 
 def usable_engines() -> dict[str, str]:
-    """Engines the web application may use: local ML models only by default.
+    """Engines the web application may use: local ML first, Gemini/Groq as fallback.
 
-    Cloud engines (Gemini, Groq) are disabled unless ENABLE_CLOUD_ENGINES=true
-    is explicitly set in the environment.
+    Cloud engines are only offered when their API keys are configured, and can
+    be forced off with ENABLE_CLOUD_ENGINES=false.
     """
     import os
 
     from ..perception.ocr_engine import available_engines
 
     engines = available_engines()
-    enable_cloud = os.environ.get("ENABLE_CLOUD_ENGINES", "").lower() in ("1", "true", "yes")
-    if enable_cloud:
-        return engines
-    return {k: v for k, v in engines.items() if k in LOCAL_PRIORITY}
+    disable_cloud = os.environ.get("ENABLE_CLOUD_ENGINES", "").strip().lower() in (
+        "0", "false", "no", "off",
+    )
+    if disable_cloud:
+        return {k: v for k, v in engines.items() if k in LOCAL_PRIORITY}
+    return engines
 
 
 def engine_key(name: str | None) -> str:
